@@ -1,0 +1,8 @@
+.env
+.env.*
+.vault
+.drive_data
+__pycache__
+*.pyc
+.pytest_cache
+tests
