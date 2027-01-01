@@ -201,6 +201,27 @@ async def logout_account(request: AccountLogoutRequest):
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(e))
 
 
+class CredentialVerifyRequest(BaseModel):
+    user_id: str = Field(..., min_length=1, max_length=100)
+    password: str = Field(..., min_length=1, max_length=128)
+
+
+@router.post("/verify-credentials")
+async def verify_account_credentials_endpoint(request: CredentialVerifyRequest):
+    """Read-only credential check for external download verification (does not lock device session)."""
+    valid = await mongo_user_service.verify_account_credentials(
+        user_id=request.user_id,
+        password=request.password,
+        verify_password_fn=_verify_encrypted_password,
+    )
+    if not valid:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid username or password.",
+        )
+    return {"status": "verified", "verified": True, "user_id": request.user_id.strip().lower()}
+
+
 @router.get("/session")
 async def verify_active_session(current_user=Depends(get_current_user)):
     """Lightweight endpoint to confirm the caller's session is still active."""

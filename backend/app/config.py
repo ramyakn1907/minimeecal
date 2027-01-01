@@ -23,18 +23,19 @@ class Settings(BaseSettings):
     FRONTEND_URL: str = "http://localhost:3000"
 
     ALLOWED_ORIGINS: Union[List[str], str] = [
+        "https://blissyglow.com",
+        "https://www.blissyglow.com",
         "http://localhost:3000",
         "http://127.0.0.1:3000",
         "http://localhost:8080",
         "http://10.0.2.2:8000",
-        "*",
     ]
 
     @field_validator("ALLOWED_ORIGINS", mode="before")
     @classmethod
     def parse_allowed_origins(cls, v: Any) -> List[str]:
         if isinstance(v, list):
-            return [str(x).strip() for x in v if str(x).strip()]
+            return [str(x).strip().rstrip("/") for x in v if str(x).strip()]
         if isinstance(v, str):
             s = v.strip()
             if not s:
@@ -43,10 +44,10 @@ class Settings(BaseSettings):
                 try:
                     parsed = json.loads(s)
                     if isinstance(parsed, list):
-                        return [str(x).strip() for x in parsed if str(x).strip()]
+                        return [str(x).strip().rstrip("/") for x in parsed if str(x).strip()]
                 except Exception:
                     pass
-            return [item.strip() for item in s.split(",") if item.strip()]
+            return [item.strip().rstrip("/") for item in s.split(",") if item.strip()]
         return []
 
     ENCRYPTION_KEY: str = Field(

@@ -75,6 +75,21 @@ def test_allowed_origins_env_parsing(monkeypatch):
     assert Settings().ALLOWED_ORIGINS == []
 
 
+def test_cors_preflight_allows_blissyglow_origins():
+    for origin in ("https://blissyglow.com", "https://www.blissyglow.com"):
+        resp = client.options(
+            "/health",
+            headers={
+                "Origin": origin,
+                "Access-Control-Request-Method": "POST",
+                "Access-Control-Request-Headers": "Content-Type, Authorization",
+            },
+        )
+        assert resp.status_code == 200
+        assert resp.headers.get("access-control-allow-origin") == origin
+        assert resp.headers.get("access-control-allow-credentials") == "true"
+
+
 def test_oauth_consent_prompt_selection(monkeypatch, tmp_path):
     from app.services import google_auth_service as gas_module
     from app.services.google_auth_service import google_auth_service

@@ -360,5 +360,27 @@ class MongoUserService:
             logger.warning("MongoDB validate_account_session failed for %s: %s", norm_id, str(exc))
             return True
 
+    async def verify_account_credentials(
+        self,
+        user_id: str,
+        password: str,
+        verify_password_fn: Callable[[str, str], bool],
+    ) -> bool:
+        """Read-only check of user_id + password against MongoDB accounts without creating/locking a session."""
+        norm_id = user_id.strip().lower()
+        if not norm_id or not password:
+            return False
+        try:
+            db = self._get_db()
+            if db is None:
+                return False
+            user_doc = await db["accounts"].find_one({"user_id": norm_id})
+            if user_doc is None:
+                return False
+            return bool(verify_password_fn(password, user_doc.get("encrypted_password", "")))
+        except Exception as exc:
+            logger.warning("MongoDB verify_account_credentials failed for %s: %s", norm_id, str(exc))
+            return False
+
 
 mongo_user_service = MongoUserService()

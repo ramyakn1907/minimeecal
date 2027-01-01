@@ -34,11 +34,20 @@ async def add_security_headers(request: Request, call_next):
     return response
 
 
+_REQUIRED_CORS_ORIGINS = [
+    "https://blissyglow.com",
+    "https://www.blissyglow.com",
+]
+_cors_origins = [
+    origin for origin in dict.fromkeys([*settings.ALLOWED_ORIGINS, *_REQUIRED_CORS_ORIGINS])
+    if origin and origin != "*"
+]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=settings.ALLOWED_ORIGINS,
+    allow_origins=_cors_origins,
     allow_credentials=True,
-    allow_methods=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["*"],
 )
 
