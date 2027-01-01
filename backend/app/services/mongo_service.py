@@ -81,41 +81,56 @@ class MongoUserService:
             logger.warning("MongoDB ping failed: %s", str(exc))
             return False
 
-    def save_oauth_vault(self, email: str, encrypted_blob: str) -> bool:
-        norm_email = email.strip().lower()
-        if not norm_email or not encrypted_blob:
+    def save_oauth_vault(self, account_id: str, encrypted_blob: str, email: Optional[str] = None) -> bool:
+        norm_id = account_id.strip()
+        norm_email = email.strip().lower() if email else (norm_id.lower() if "@" in norm_id else "")
+        if not norm_id or not encrypted_blob:
             return False
         try:
             db = self._get_sync_db()
             if db is None:
                 return False
             if not self._vault_indexes_created:
-                db["oauth_vault"].create_index("email", unique=True)
+                db["oauth_vault"].create_index("account_id", unique=True, sparse=True)
+                db["oauth_vault"].create_index("email", sparse=True)
                 self._vault_indexes_created = True
+            update_fields: Dict[str, Any] = {
+                "account_id": norm_id,
+                "vault": encrypted_blob,
+                "updated_at": datetime.now(timezone.utc),
+            }
+            if norm_email:
+                update_fields["email"] = norm_email
             db["oauth_vault"].update_one(
-                {"email": norm_email},
-                {"$set": {"email": norm_email, "vault": encrypted_blob, "updated_at": datetime.now(timezone.utc)}},
+                {"account_id": norm_id},
+                {"$set": update_fields},
                 upsert=True,
             )
             return True
         except Exception as exc:
-            logger.warning("MongoDB save_oauth_vault failed for %s: %s", norm_email, str(exc))
+            logger.warning("MongoDB save_oauth_vault failed for %s: %s", norm_id, str(exc))
             return False
 
-    def get_oauth_vault(self, email: str) -> Optional[str]:
-        norm_email = email.strip().lower()
-        if not norm_email:
+    def get_oauth_vault(self, account_id: str, fallback_email: Optional[str] = None) -> Optional[str]:
+        norm_id = account_id.strip()
+        norm_email = fallback_email.strip().lower() if fallback_email else (norm_id.lower() if "@" in norm_id else "")
+        if not norm_id and not norm_email:
             return None
         try:
             db = self._get_sync_db()
             if db is None:
                 return None
-            doc = db["oauth_vault"].find_one({"email": norm_email}, {"vault": 1})
-            if doc and doc.get("vault"):
-                return str(doc["vault"]).strip()
+            if norm_id:
+                doc = db["oauth_vault"].find_one({"account_id": norm_id}, {"vault": 1})
+                if doc and doc.get("vault"):
+                    return str(doc["vault"]).strip()
+            if norm_email:
+                doc = db["oauth_vault"].find_one({"email": norm_email}, {"vault": 1})
+                if doc and doc.get("vault"):
+                    return str(doc["vault"]).strip()
             return None
         except Exception as exc:
-            logger.warning("MongoDB get_oauth_vault failed for %s: %s", norm_email, str(exc))
+            logger.warning("MongoDB get_oauth_vault failed for %s: %s", norm_id, str(exc))
             return None
 
     async def save_pending_oauth(self, session_id: str, result: Dict[str, Any]) -> bool:

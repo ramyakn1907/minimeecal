@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 
 from app.config import settings
 from app.security.credential_encryption import credential_cipher
-from app.security.token_manager import get_current_user, token_manager
+from app.security.token_manager import UserContext, get_current_user, token_manager
 from app.services.drive_storage_service import drive_storage_service
 from app.services.google_auth_service import google_auth_service
 from app.services.mongo_service import (
@@ -285,6 +285,7 @@ def get_google_auth_url(
     purpose: str = Query("drive_diary"),
     return_url: Optional[str] = Query(None),
     login_hint: Optional[str] = Query(None),
+    force_consent: Optional[bool] = Query(None),
 ):
     """Returns Google OAuth 2.0 authorization URL requesting Drive & user profile scopes."""
     encoded_state = state
@@ -297,8 +298,19 @@ def get_google_auth_url(
         }
         encoded_state = _sign_oauth_state(payload)
 
+    if force_consent is not None:
+        require_consent = force_consent
+    elif login_hint and login_hint.strip():
+        require_consent = not google_auth_service.has_refresh_token(login_hint.strip())
+    else:
+        require_consent = purpose == "drive_diary"
+
     try:
-        res = google_auth_service.get_authorization_url(encoded_state, login_hint=login_hint)
+        res = google_auth_service.get_authorization_url(
+            encoded_state,
+            login_hint=login_hint,
+            require_consent=require_consent,
+        )
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(exc))
 
@@ -335,14 +347,16 @@ async def handle_google_callback_get(code: str = Query(...), state: Optional[str
 
         token_info = await asyncio.to_thread(google_auth_service.exchange_code_for_tokens, code)
         profile = token_info["user_info"]
-        email = profile["email"]
+        email = token_info["email"]
+        google_user_id = token_info["user_id"]
         name = profile.get("name", "User")
         await mongo_user_service.record_user_login(profile, auth_method="google_oauth_get")
-        folder_id = await asyncio.to_thread(drive_storage_service.get_or_create_diary_folder, email)
+        user_ctx = UserContext(email=email, user_id=google_user_id, name=name)
+        folder_id = await asyncio.to_thread(drive_storage_service.get_or_create_diary_folder, user_ctx)
 
         jwt_token = token_manager.create_access_token(
-            subject=email,
-            claims={"email": email, "name": name, "sub": profile.get("id", email)},
+            subject=google_user_id,
+            claims={"email": email, "name": name, "sub": google_user_id},
         )
 
         if session_id:
@@ -422,12 +436,14 @@ async def handle_google_callback(request: AuthCallbackRequest):
     try:
         token_info = google_auth_service.exchange_code_for_tokens(request.code)
         profile = token_info["user_info"]
-        email = profile["email"]
-        folder_id = drive_storage_service.get_or_create_diary_folder(email)
+        email = token_info["email"]
+        google_user_id = token_info["user_id"]
+        user_ctx = UserContext(email=email, user_id=google_user_id, name=profile.get("name", "User"))
+        folder_id = drive_storage_service.get_or_create_diary_folder(user_ctx)
 
         jwt_token = token_manager.create_access_token(
-            subject=email,
-            claims={"email": email, "name": profile.get("name", "User"), "sub": profile.get("id", email)},
+            subject=google_user_id,
+            claims={"email": email, "name": profile.get("name", "User"), "sub": google_user_id},
         )
 
         return {

@@ -59,3 +59,72 @@ def test_production_settings_validation_rejects_dev_defaults():
     prod_bad = Settings(APP_ENV="production")
     with pytest.raises(RuntimeError):
         prod_bad.validate_production_settings()
+
+
+def test_oauth_consent_prompt_selection(monkeypatch, tmp_path):
+    from app.services import google_auth_service as gas_module
+    from app.services.google_auth_service import google_auth_service
+    from app.services.mongo_service import mongo_user_service
+
+    monkeypatch.setattr(gas_module, "VAULT_DIR", str(tmp_path))
+    monkeypatch.setattr(mongo_user_service, "get_oauth_vault", lambda *a, **kw: None)
+    monkeypatch.setattr(mongo_user_service, "save_oauth_vault", lambda *a, **kw: False)
+    monkeypatch.setattr(google_auth_service, "client_id", "test-client-id")
+    monkeypatch.setattr(google_auth_service, "client_secret", "test-client-secret")
+
+    # First-time Drive connection (no login_hint) -> consent select_account
+    resp_first = client.get("/api/auth/google/url?purpose=drive_diary")
+    assert resp_first.status_code == 200
+    assert "prompt=consent+select_account" in resp_first.json()["auth_url"]
+    assert "access_type=offline" in resp_first.json()["auth_url"]
+
+    # Normal returning-user login / reconnect -> select_account
+    resp_login = client.get("/api/auth/google/url?purpose=login")
+    assert resp_login.status_code == 200
+    assert "prompt=select_account" in resp_login.json()["auth_url"]
+
+    # Returning user with stored refresh token + login_hint -> select_account
+    google_auth_service.save_user_credentials(
+        "g_12345",
+        {"token": "tok", "refresh_token": "rt_valid_123", "email": "user@example.com"},
+        fallback_email="user@example.com",
+    )
+    # Force fallback lookup by email when login_hint is email
+    assert google_auth_service.has_refresh_token("g_12345", fallback_email="user@example.com") is True
+    resp_returning = client.get("/api/auth/google/url?purpose=drive_diary&login_hint=g_12345")
+    assert resp_returning.status_code == 200
+    assert "prompt=select_account" in resp_returning.json()["auth_url"]
+
+
+def test_google_id_vault_migration_and_refresh_token_preservation(monkeypatch, tmp_path):
+    from app.services import google_auth_service as gas_module
+    from app.services.google_auth_service import google_auth_service
+    from app.services.mongo_service import mongo_user_service
+
+    monkeypatch.setattr(gas_module, "VAULT_DIR", str(tmp_path))
+    monkeypatch.setattr(mongo_user_service, "get_oauth_vault", lambda *a, **kw: None)
+    monkeypatch.setattr(mongo_user_service, "save_oauth_vault", lambda *a, **kw: False)
+
+    # Simulate legacy user stored by email
+    google_auth_service.save_user_credentials(
+        "legacy@example.com",
+        {"token": "old_tok", "refresh_token": "rt_legacy_keep", "profile": {"email": "legacy@example.com"}},
+    )
+
+    # Reading via Google user ID with email fallback migrates safely without losing refresh_token
+    migrated = google_auth_service.get_user_vault_data("google_uid_999", fallback_email="legacy@example.com")
+    assert migrated is not None
+    assert migrated["refresh_token"] == "rt_legacy_keep"
+    assert (tmp_path / "google_uid_999.vault").exists()
+    assert (tmp_path / "legacy@example.com.vault").exists()
+
+    # Saving new access token with empty/None refresh_token never overwrites existing valid refresh_token
+    google_auth_service.save_user_credentials(
+        "google_uid_999",
+        {"token": "new_tok", "refresh_token": None, "email": "legacy@example.com"},
+        fallback_email="legacy@example.com",
+    )
+    after_save = google_auth_service.get_user_vault_data("google_uid_999", fallback_email="legacy@example.com")
+    assert after_save["token"] == "new_tok"
+    assert after_save["refresh_token"] == "rt_legacy_keep"
+
