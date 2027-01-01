@@ -61,6 +61,20 @@ def test_production_settings_validation_rejects_dev_defaults():
         prod_bad.validate_production_settings()
 
 
+def test_allowed_origins_env_parsing(monkeypatch):
+    monkeypatch.setenv("ALLOWED_ORIGINS", "https://memories-diary.onrender.com")
+    assert Settings().ALLOWED_ORIGINS == ["https://memories-diary.onrender.com"]
+
+    monkeypatch.setenv("ALLOWED_ORIGINS", "https://a.com, https://b.com")
+    assert Settings().ALLOWED_ORIGINS == ["https://a.com", "https://b.com"]
+
+    monkeypatch.setenv("ALLOWED_ORIGINS", '["https://c.com"]')
+    assert Settings().ALLOWED_ORIGINS == ["https://c.com"]
+
+    monkeypatch.setenv("ALLOWED_ORIGINS", "")
+    assert Settings().ALLOWED_ORIGINS == []
+
+
 def test_oauth_consent_prompt_selection(monkeypatch, tmp_path):
     from app.services import google_auth_service as gas_module
     from app.services.google_auth_service import google_auth_service

@@ -1,6 +1,7 @@
+import json
 import os
-from typing import List
-from pydantic import Field
+from typing import Any, List, Union
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _ENV_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".env")
@@ -21,13 +22,32 @@ class Settings(BaseSettings):
     HOST: str = "0.0.0.0"
     FRONTEND_URL: str = "http://localhost:3000"
 
-    ALLOWED_ORIGINS: List[str] = [
+    ALLOWED_ORIGINS: Union[List[str], str] = [
         "http://localhost:3000",
         "http://127.0.0.1:3000",
         "http://localhost:8080",
         "http://10.0.2.2:8000",
         "*",
     ]
+
+    @field_validator("ALLOWED_ORIGINS", mode="before")
+    @classmethod
+    def parse_allowed_origins(cls, v: Any) -> List[str]:
+        if isinstance(v, list):
+            return [str(x).strip() for x in v if str(x).strip()]
+        if isinstance(v, str):
+            s = v.strip()
+            if not s:
+                return []
+            if s.startswith("["):
+                try:
+                    parsed = json.loads(s)
+                    if isinstance(parsed, list):
+                        return [str(x).strip() for x in parsed if str(x).strip()]
+                except Exception:
+                    pass
+            return [item.strip() for item in s.split(",") if item.strip()]
+        return []
 
     ENCRYPTION_KEY: str = Field(
         default="BpFkqx2QpyixKLnKEp3WByDne8qpKjEzlyUb7vuLkWA=",
