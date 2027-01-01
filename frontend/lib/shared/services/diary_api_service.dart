@@ -118,9 +118,13 @@ class DiaryApiService {
       });
     }
     await _prefs.clearAccountSession();
+    await _prefs.clearSession();
   }
 
-  Future<void> clearLocalAccountSession() => _prefs.clearAccountSession();
+  Future<void> clearLocalAccountSession() async {
+    await _prefs.clearAccountSession();
+    await _prefs.clearSession();
+  }
 
   /// Returns true if session is valid, false if invalidated by another device.
   /// If offline/unreachable, returns true so local usage isn't blocked.
